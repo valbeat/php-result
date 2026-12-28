@@ -112,7 +112,11 @@ function testIsErrNarrowing(Result $result): void
 }
 
 /**
- * Known limitation: on the true branch of instanceof Ok the generics are lost, and unwrap becomes mixed.
+ * Known limitation: instanceof still loses type arguments on the complementary branch.
+ * The else of instanceof Ok is raw Err, and unwrapErr() is mixed, on both PHPStan 2.4.0 and 2.4.1.
+ * PHPStan 2.4.1 keeps T on the true branch of instanceof Ok, while 2.4.0 drops it, so this test
+ * pins the complementary-branch loss shared by both versions. Match arms that use instanceof
+ * still drop the type arguments on both versions (see testMatchArmNarrowing).
  * To narrow while preserving the type arguments, use isOk() / isErr() (see testIsOkNarrowing).
  *
  * @param Result<int, RuntimeException> $result
@@ -120,9 +124,13 @@ function testIsErrNarrowing(Result $result): void
 function testInstanceofOkNarrowing(Result $result): void
 {
     if ($result instanceof Ok) {
-        assertType('Valbeat\Result\Ok', $result);
-        assertType('mixed', $result->unwrap());
+        $result->unwrap();
+
+        return;
     }
+
+    assertType('Valbeat\Result\Err', $result);
+    assertType('mixed', $result->unwrapErr());
 }
 
 /**
@@ -135,8 +143,10 @@ function testInstanceofNarrowing(Result $result): bool
     if ($result instanceof Ok) {
         return true;
     }
-    // Effect of sealed: on the else branch of instanceof Ok, narrowed to Err
+    // Effect of sealed: on the else branch of instanceof Ok, narrowed to Err.
+    // The complementary branch still drops E, so unwrapErr() is mixed on PHPStan 2.4.0 and 2.4.1.
     assertType('Valbeat\Result\Err', $result);
+    assertType('mixed', $result->unwrapErr());
 
     return false;
 }
@@ -431,29 +441,49 @@ function testSealedErrorExhaustiveness(Result $result): string
 }
 
 /**
- * Pinning down a known pitfall (enum error): with instanceof Err, E is lost, and even for an
- * enum unwrapErr() becomes mixed. In branches that handle the value, use isErr() (see the two cases above).
+ * Pinning down a remaining pitfall (enum error): instanceof Err still loses E on the
+ * complementary branch (raw Ok, unwrap() is mixed) and in match instanceof arms.
+ * The true branch of instanceof Err keeps E on PHPStan 2.4.1 and drops it on 2.4.0.
+ * In branches that handle the error value, use isErr() (see the two cases above).
  *
  * @param Result<int, HttpError> $result
  */
 function testInstanceofErrLosesEnumErrorType(Result $result): void
 {
     if ($result instanceof Err) {
-        assertType('mixed', $result->unwrapErr());
+        $result->unwrapErr();
+    } else {
+        assertType('Valbeat\Result\Ok', $result);
+        assertType('mixed', $result->unwrap());
     }
+
+    $error = match (true) {
+        $result instanceof Err => $result->unwrapErr(),
+        $result instanceof Ok => $result->unwrap(),
+    };
+    assertType('mixed', $error);
 }
 
 /**
- * Pinning down a known pitfall (sealed error): even with a sealed union, instanceof Err
- * loses E and unwrapErr() becomes mixed.
+ * Pinning down a remaining pitfall (sealed error): even with a sealed union, instanceof Err
+ * still loses E on the complementary branch and in match instanceof arms.
  *
  * @param Result<int, AppError> $result
  */
 function testInstanceofErrLosesSealedErrorType(Result $result): void
 {
     if ($result instanceof Err) {
-        assertType('mixed', $result->unwrapErr());
+        $result->unwrapErr();
+    } else {
+        assertType('Valbeat\Result\Ok', $result);
+        assertType('mixed', $result->unwrap());
     }
+
+    $error = match (true) {
+        $result instanceof Err => $result->unwrapErr(),
+        $result instanceof Ok => $result->unwrap(),
+    };
+    assertType('mixed', $error);
 }
 
 /**
